@@ -1,4 +1,4 @@
-# ABC Fund — bot de trading en modo paper
+# ABC Fund — bot de trading (paper; IBKR en sombra o real con tres cerrojos)
 
 Implementación del paper *How to Build a One-Person Hedge Fund on Claude*: un plano de
 investigación que genera ideas y mata casi todas con 7 puertas, y un plano de ejecución
@@ -27,6 +27,45 @@ Desplegar o actualizar: `fund/ops/deploy.sh`. Desinstalar: `~/ABC/fund/ops/insta
   paper la mejor candidata rechazada para probar la fontanería. Nunca se promociona.
 - **Tras un drawdown de −15 %** el motor aplana y se queda en `halted`; solo el operador lo limpia
   (borrar la clave `halted` en `state/paper_account.json`).
+
+## Conexión a IBKR (sombra primero, real solo con tu firma)
+
+`engine/ibkr_broker.py` usa los mismos objetivos que el paper, pero sobre tu cuenta de IBKR: su
+patrimonio (NetLiquidation), sus precios y participaciones enteras de los UCITS de
+`config/instruments.toml` (MSCI World, Treasury 7-10, oro físico, materias primas; resueltos por ISIN).
+El paper sigue corriendo en paralelo.
+
+Tres cerrojos; si falta cualquiera, el modo baja a uno más seguro:
+
+1. `broker = "shadow"` o `"live"` en `config/engine.toml` (sin la línea: paper).
+2. En `~/.abc_fund.env`: `IBKR_HOST=127.0.0.1`, `IBKR_PORT=4002` (Gateway paper; 4001 real),
+   `IBKR_CLIENT_ID=17`, `IBKR_ACCOUNT=<tu número de cuenta>`. Sin ellas: paper.
+3. Solo para real: un fichero `LIVE_APPROVED` en `~/ABC/fund/` que escribes tú:
+   ```
+   approved_on = 2027-01-31
+   account = "U1234567"
+   max_capital_eur = 3000
+   ```
+   Si falta, la cuenta no coincide, la fecha es futura o el patrimonio supera el tope en más de un
+   10%, el bot corre en sombra.
+
+Modo sombra: se conecta en solo lectura (la API no admite órdenes en esa sesión), concilia posiciones
+y escribe en `journal/ibkr_orders.jsonl` las órdenes que habría enviado. Modo real: órdenes
+limitadas DAY a ±0,5% del último cierre, solo acciones enteras, etiqueta `abcfund`; todas pasan el
+control pre-trade. Bloqueos propios: caída diaria −2%, drawdown −15% (liquida), datos viejos,
+posiciones que el bot no gestiona, sin estrategia activa. `KILL` cancela todas las órdenes abiertas
+en IBKR (`reqGlobalCancel`), también desde el monitor.
+
+Puesta en marcha:
+1. Instala IB Gateway (versión estable) desde la web de IBKR y entra con tu cuenta **paper** de IBKR.
+2. En Gateway: Configure → API → Settings: activa la API, puerto 4002, «Allow connections from
+   localhost only», y deja desmarcado «Read-Only API» solo cuando vayas a real.
+3. Crea en IBKR un segundo usuario para la API (IBKR permite una sola sesión por usuario: si entras
+   en la app con el mismo, el bot se desconecta).
+4. Añade las cuatro variables a `~/.abc_fund.env` y `broker = "shadow"` a `config/engine.toml` del
+   repo; luego `./ops/deploy.sh`.
+5. Comprueba: `~/ABC/fund/.venv/bin/python ~/ABC/fund/engine/ibkr_broker.py --check` (solo lectura).
+6. Gateway debe estar abierto a las 01:30 (hora del motor). Pide 2FA una vez por semana.
 
 ## Las 7 puertas (Tabla IV)
 

@@ -116,7 +116,8 @@ def test_limits_file_is_read_only_on_disk():
 
 def test_guard_hook_blocks_risk_and_env():
     hook = ROOT / ".claude" / "hooks" / "guard.sh"
-    for path, code in [("/x/fund/risk/limits.toml", 2), ("/x/.env", 2), ("/x/fund/research/a.py", 0)]:
+    for path, code in [("/x/fund/risk/limits.toml", 2), ("/x/.env", 2), ("/x/fund/LIVE_APPROVED", 2),
+                       ("/x/fund/research/a.py", 0)]:
         r = subprocess.run([str(hook)], input=json.dumps({"tool_input": {"file_path": path}}),
                            text=True, capture_output=True)
         assert r.returncode == code, path

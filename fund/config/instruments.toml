@@ -1,0 +1,28 @@
+# Live instruments for the pilot (read by engine/ibkr_broker.py).
+# The engine computes its signals on the US proxies (long history, yfinance) and trades these
+# UCITS funds at IBKR, sized by value: target weight x IBKR net liquidation / IBKR price.
+# Each fund is resolved at IBKR by ISIN, trying `listings` in order ([exchange, currency]).
+# A listing that returns no contract is skipped; one that returns two or more is refused as
+# ambiguous. If no listing resolves, that symbol is not traded and the run says so.
+# EUR listings come first so a EUR account does not borrow dollars to buy a USD line.
+# ISINs checked against IBKR's contract search on 2026-12-13 (fund name matches).
+
+[SPY]
+isin = "IE00B4L5Y983"
+name = "iShares Core MSCI World UCITS ETF USD (Acc)"
+listings = [["IBIS", "EUR"], ["AEB", "EUR"], ["LSEETF", "USD"]]
+
+[IEF]
+isin = "IE00B3VWN518"
+name = "iShares $ Treasury Bond 7-10yr UCITS ETF"
+listings = [["IBIS", "EUR"], ["AEB", "EUR"], ["LSEETF", "USD"]]
+
+[GLD]
+isin = "IE00B4ND3602"
+name = "iShares Physical Gold ETC"
+listings = [["IBIS", "EUR"], ["FWB2", "EUR"], ["LSEETF", "USD"]]
+
+[DBC]
+isin = "IE00BDFL4P12"
+name = "iShares Diversified Commodity Swap UCITS ETF"
+listings = [["IBIS", "EUR"], ["SBF", "EUR"], ["LSEETF", "USD"]]

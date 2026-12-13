@@ -37,6 +37,7 @@ def build() -> dict:
             "positions": hb.get("positions", {}),
             "orders_queued": len(hb.get("orders", [])),
         },
+        "ibkr": hb.get("ibkr"),
         "kill_switch": (ROOT / "KILL").exists(),
         "halted": acct.get("halted"),
         "monitor_problems": {k: v for k, v in mon.get("checks", {}).items() if v},

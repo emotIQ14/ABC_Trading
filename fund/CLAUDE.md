@@ -4,7 +4,9 @@
 Find strategies that pass every gate in `.claude/skills/backtest-gates`. Paper trade first.
 
 ## Hard rules
-- Never place a live order without Ander's written approval in chat. There is no live broker code here.
+- Never place a live order without Ander's written approval in chat. `engine/ibkr_broker.py` sends
+  nothing unless all three locks hold: `broker = "live"` in config/engine.toml, the IBKR_* variables in
+  ~/.abc_fund.env, and a `LIVE_APPROVED` file that only Ander writes. Never create or edit `LIVE_APPROVED`.
 - Never edit `risk/`, `config/engine.toml`, `registry/approved.json` or any `.env` file (the hook blocks it).
 - Never ask for API keys; read them from the environment (`~/.abc_fund.env`).
 - Every claim cites a file in `data/` or `journal/`.

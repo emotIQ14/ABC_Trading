@@ -8,7 +8,7 @@ DST="${ABC_FUND_HOME:-$HOME/ABC/fund}"
 mkdir -p "$DST"
 rsync -a --delete \
   --exclude .venv --exclude data/ --exclude journal/ --exclude state/ --exclude registry/ \
-  --exclude KILL --exclude __pycache__ --exclude .pytest_cache \
+  --exclude KILL --exclude LIVE_APPROVED --exclude __pycache__ --exclude .pytest_cache \
   "$SRC/" "$DST/"
 chmod u+w "$DST/risk/limits.toml" 2>/dev/null || true
 cp "$SRC/risk/limits.toml" "$DST/risk/limits.toml" && chmod 444 "$DST/risk/limits.toml"

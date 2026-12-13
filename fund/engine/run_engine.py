@@ -1,4 +1,4 @@
-"""Daily paper-trading cycle. Runs from launchd once a day after the daily bars close.
+"""Daily trading cycle (paper always; IBKR shadow or live when its three locks allow). Runs from launchd once a day after the daily bars close.
 
 1. KILL file present -> cancel every pending order and stop.
 2. Refresh and validate data.
@@ -27,6 +27,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from engine import ibkr_broker  # noqa: E402
 from engine.paper_broker import PaperBroker  # noqa: E402
 from engine.risk import Reject, ewma_sigma, kill_switch_on, load_limits, pre_trade, scale_to_gross, strategy_weight  # noqa: E402
 from research import data  # noqa: E402
@@ -95,6 +96,11 @@ def run(refresh: bool = True) -> dict:
         broker.save()
         log(f"KILL switch present: cancelled {n} pending orders, engine stopped")
         status["killed"] = True
+        try:
+            status["ibkr"] = ibkr_broker.kill(ibkr_broker.resolve_mode(cfg), log=log)
+        except Exception as e:  # the paper side is already safe; report and stop
+            status["ibkr"] = f"error: {e}"
+            log(f"IBKR KILL failed: {e}")
         _heartbeat(status)
         return status
 
@@ -167,6 +173,18 @@ def run(refresh: bool = True) -> dict:
     targets = scale_to_gross(targets, limits.max_gross_exposure)
 
     drift = float(cfg.get("rebalance_drift", 0.5))
+    # IBKR (shadow or live) runs on the same targets but on its own account, equity and limits
+    mode = ibkr_broker.resolve_mode(cfg)
+    if mode.mode != "paper":
+        try:
+            status["ibkr"] = ibkr_broker.run_cycle(
+                mode, targets if strategies else None, limits, drift,
+                blocked="stale signal data" if "max_data_age_bars" in status["breaches"] else None, log=log)
+        except Exception as e:
+            status["ibkr"] = {"mode": mode.mode, "error": f"{type(e).__name__}: {e}"}
+            log(f"IBKR cycle failed ({mode.mode}): {type(e).__name__}: {e}")
+    else:
+        status["ibkr"] = {"mode": "paper", "reasons": mode.reasons}
     if not halted:
         # unfilled rebalances from an earlier run today are replaced, never stacked
         broker.s["pending"] = [o for o in broker.s["pending"] if o["reason"] != "rebalance"]

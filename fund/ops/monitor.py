@@ -38,6 +38,11 @@ def checks() -> dict[str, str | None]:
     ret = hb.get("day_return", 0.0)
     # 5 sigma of the strategy target vol (12%/yr) is ~3.8% a day: anything beyond is not the backtest
     out["returns_in_range"] = None if abs(ret) < 0.038 else f"day return {ret:.2%} outside backtest range"
+    ib = hb.get("ibkr") if isinstance(hb.get("ibkr"), dict) else {}
+    if ib.get("mode") == "live":
+        problem = ib.get("error") or (f"IBKR drawdown {ib['drawdown']:.2%}" if ib.get("drawdown", 0) <= lim.max_drawdown else None)
+        problem = problem or (f"IBKR day return {ib['day_return']:.2%}" if abs(ib.get("day_return", 0)) >= 0.038 else None)
+        out["ibkr_live"] = problem
     return out
 
 
@@ -67,6 +72,9 @@ def run() -> dict:
                         + "; ".join(f"{n}: {res[n]}" for n in tripped) + "\n")
         alert("KILL creado: " + ", ".join(f"{n} ({res[n]})" for n in tripped))
         killed = True
+        # cancel open IBKR orders now instead of waiting for the next engine run (live mode only)
+        subprocess.run([sys.executable, str(ROOT / "engine" / "ibkr_broker.py"), "--kill"],
+                       timeout=60, check=False, capture_output=True)
     elif any(res.values()):
         alert("Aviso: " + ", ".join(f"{n} ({p})" for n, p in res.items() if p))
     state = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "checks": res,
