@@ -274,9 +274,16 @@ def flatten(
     *,
     cfg: BotConfig = CFG,
     pending: dict[Outcome, float] | None = None,
+    buying: dict[Outcome, float] | None = None,
 ) -> FlattenPlan:
     return plan_flatten(
-        snap=s, inv=inv, fair=fair, cfg=cfg, fees=FeeModel(cfg.fees), pending_sells=pending
+        snap=s,
+        inv=inv,
+        fair=fair,
+        cfg=cfg,
+        fees=FeeModel(cfg.fees),
+        pending_sells=pending,
+        pending_buys=buying,
     )
 
 
@@ -407,6 +414,25 @@ def test_flatten_accounts_for_pending_sells() -> None:
     # Pending on the other token is irrelevant.
     other = flatten(snap(), inv, fv(0.50), pending={DOWN: 40.0})
     assert other.sells == (SellOrder(UP, 0.49, 40.0),)
+
+
+def test_flatten_leaves_heavy_shares_for_an_in_flight_buy_of_the_light_token() -> None:
+    inv = inv_with(40, 0)
+    # 25 DOWN still being bought by an in-flight IOC will pair with 25 UP: only 15 UP are sold
+    # now, and the 25 are neither sold nor counted as held (the merge takes them after the fill).
+    plan = flatten(snap(), inv, fv(0.50), buying={DOWN: 25.0})
+    assert plan.sells == (SellOrder(UP, 0.49, 15.0),)
+    assert plan.hold_size == 0.0
+    # The buy covers every unpaired share: nothing is sold or held.
+    covered = flatten(snap(), inv, fv(0.50), buying={DOWN: 60.0})
+    assert covered.sells == ()
+    assert covered.hold_size == 0.0
+    # An in-flight buy of the heavy token pairs with nothing and changes nothing.
+    same = flatten(snap(), inv, fv(0.50), buying={UP: 25.0})
+    assert same.sells == (SellOrder(UP, 0.49, 40.0),)
+    # Combined with in-flight sells: 40 - 10 pairing - 20 already offered = 10.
+    both = flatten(snap(), inv, fv(0.50), pending={UP: 20.0}, buying={DOWN: 10.0})
+    assert both.sells == (SellOrder(UP, 0.49, 10.0),)
 
 
 def test_flatten_flat_and_pairs_only() -> None:

@@ -70,6 +70,10 @@ COINBASE_SPOT_PATH = "/v2/prices/{product}/spot"  # -> {"data": {"amount": "..."
 DEFAULT_USER_AGENT = "abc-trading/0.1 (read-only research client)"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+# Deepest JSON nesting accepted. Real responses nest a handful of levels. The limit is checked
+# explicitly so the result does not depend on when the interpreter's decoder runs out of stack
+# (Python 3.11 fails near 1,000 levels, 3.13 parses far deeper).
+MAX_JSON_DEPTH = 256
 MAX_SEEN_TRADES = 20_000  # bound on the cross-call trade de-duplication memory
 
 # Accepted spellings of response fields (first present, non-null key wins).
@@ -95,6 +99,31 @@ _TRADE_CONDITION_KEYS = ("conditionId", "condition_id")
 _SYMBOL_RE = re.compile(r"[A-Za-z0-9]{1,15}")
 _PRODUCT_RE = re.compile(r"[A-Za-z0-9]{1,15}-[A-Za-z0-9]{1,15}")
 _MS_THRESHOLD = 1e11  # a "seconds" timestamp this large would be the year 5138: it is millis
+
+
+class _NestedTooDeep(Exception):
+    """JSON nested deeper than ``MAX_JSON_DEPTH`` (or than the decoder can recurse)."""
+
+
+def _loads(text: str) -> Any:
+    """``json.loads`` that raises ``_NestedTooDeep`` past ``MAX_JSON_DEPTH`` levels."""
+    try:
+        value = json.loads(text)
+    except RecursionError:  # not a ValueError: the decoder recurses once per nesting level
+        raise _NestedTooDeep from None
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children: Any = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth > MAX_JSON_DEPTH:
+            raise _NestedTooDeep
+        stack.extend((child, depth + 1) for child in children)
+    return value
 
 
 class DataError(Exception):
@@ -224,8 +253,8 @@ class UrllibTransport:
         )
         body = self._fetch(request, where, timeout)
         try:
-            return json.loads(body.decode("utf-8"))
-        except RecursionError:  # not a ValueError: the decoder recurses once per nesting level
+            return _loads(body.decode("utf-8"))
+        except _NestedTooDeep:
             raise DataError(f"invalid JSON from {where}: nested too deeply") from None
         except ValueError:  # JSONDecodeError and UnicodeDecodeError
             raise DataError(f"invalid JSON from {where}") from None
@@ -282,8 +311,8 @@ def _as_list(value: Any, what: str) -> list[Any]:
     """A list that may arrive JSON-encoded inside a string."""
     if isinstance(value, str):
         try:
-            value = json.loads(value)
-        except RecursionError:  # see UrllibTransport.get_json
+            value = _loads(value)
+        except _NestedTooDeep:
             raise DataError(f"{what}: string is nested too deeply") from None
         except ValueError:
             raise DataError(f"{what}: string is not valid JSON") from None

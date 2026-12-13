@@ -293,7 +293,7 @@ verdict says whether it is a bug (fixed, with a test) or what the strategy does 
 simulator's assumptions (documented, parameters not touched). No accounting defect was found: the
 invariant checks, the independent audits of section 6.10, 450 randomised configurations† and
 48 corrupted-data runs† all came back clean. One non-accounting interplay of two in-flight IOC
-orders at latency 3 is open (6.8, section 8, item 12). (Later reviews found flaws of the paper
+orders at latency 3 was found and has since been fixed (6.8, section 8, item 12). (Later reviews found flaws of the paper
 exchange that none of these checks could see, because neither breaks an accounting rule: cancels took
 no time, section 6.12, and the mirrored books did not share IOC depth, section 6.13. A third review
 found that the report of a run with open markets mixed resolved-only and all-market figures and
@@ -435,7 +435,7 @@ net imbalance is not bounded by the caps, see 6.7.
   88% (seed 1; 42% and 62% at latency 2; 100% and 93% at latency 0)†.
   Verdict: latency risk of IOC-at-the-touch, by design.
 
-### 6.8 Merges, rejections, hot loops (one open interplay at latency 3)
+### 6.8 Merges, rejections, hot loops (one interplay at latency 3, fixed)
 
 * Merges failing (`runner_stats.merge_failures`): 0 in all 88 runs of this file; 3 in
   2 of the 450 random configurations† (all at latency 3, which 121 of the
@@ -445,7 +445,8 @@ net imbalance is not bounded by the caps, see 6.7.
   buy filled, the merge it then planned could not use the UP shares that the in-flight sell had
   reserved and was refused (the shares were sold instead). It involves no cancel and is a latency-3
   interplay of two in-flight IOC orders in the engine, not an exchange error and not an accounting
-  error; not fixed here (section 8, item 12). Cancel misses (the runner asking to cancel an order that
+  error. Fixed afterwards (section 8, item 12): a second form of it, a resting bid whose cancel was
+  still in flight filling after the flatten sell was sized, is covered by the same fix. Cancel misses (the runner asking to cancel an order that
   was already gone): 0 in the 88 runs and 0 in the random sweep, because an order
   whose cancel is pending is not reported by `open_orders`.
 * Orders rejected: 0 of 1,884,362 orders in all 88 runs of this file, 0 in the 450
@@ -745,10 +746,13 @@ above was made with the code that contains them.
     cancel rejections, reorderings or acknowledgement delays), and on a cash- or position-limited account a fill
     of an order with a pending cancel is capped in favour of its replacement (DESIGN 5); with ample cash that
     never binds.
-12. **Two in-flight IOC orders can conflict at latency 3** (6.8): a flatten sell sized before a completion buy
-    filled can reserve the shares of the merge planned right after, and the merge is refused (the shares are
-    sold instead). Seen once in 48 corrupted-feed runs and 3 times in 2 of 450 random
-    configurations†, always at latency 3, never in the 88 uncorrupted runs of this file; not fixed.
+12. **Fixed: two in-flight orders could conflict at latency 3** (6.8): a flatten sell sized before a buy
+    filled could reserve the shares of the merge planned right after, and the merge was refused (the shares
+    were sold instead). Seen once in 48 corrupted-feed runs and 3 times in 2 of 450 random
+    configurations†, always at latency 3. Now FLATTEN leaves for the merge the heavy shares an in-flight
+    IOC buy of the other token will pair, and every merge is capped to the pairs no open sell has
+    offered. 0 refused merges in a fresh sweep of 240 random latency-3 configurations† (14 in the first 120
+    of them before the fix); the default-configuration runs of this file are unchanged (identical fills).
 13. **`exchange.taker_slippage_ticks` is capped at the order's limit**, and the engine limits its IOC orders
     at the touch it saw, so at latency 0 the setting changes nothing for the engine's own orders (K = 0, 1
     and 5 ticks give identical fills: 1,560 fills, +603.20 USDC, one `fills_sha256`), and at latency 1 it can only move a fill from the fresh level
