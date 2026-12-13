@@ -1,0 +1,6 @@
+# Engine settings (operator).
+# incubation: when no strategy has passed all seven gates, run the best rejected
+# candidate in PAPER ONLY so the plumbing (data, sizing, fills, limits, brief) is
+# exercised every day. It is labelled "incubation" everywhere and can never be
+# promoted. Set to false to keep the engine flat until a strategy is approved.
+incubation = true
