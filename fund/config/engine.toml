@@ -1,0 +1,10 @@
+# Engine settings (operator).
+# incubation: when no strategy has passed all seven gates, run one rejected candidate in PAPER ONLY
+# so the plumbing (data, sizing, fills, limits, brief) is exercised every day. It is labelled
+# "incubation" everywhere and can never be promoted. Set to false to keep the engine flat.
+incubation = true
+# 2026-12-13, Ander set the pilot start for 2027-01-31: the paper clock runs on the pilot strategy.
+incubation_strategy = "trend_pilot_window200"
+# Resize an open position only when it is off target by at least this fraction of its value
+# (opening and closing always trade). 0.5 cuts orders from ~90 to ~34 a year in the backtest.
+rebalance_drift = 0.5
