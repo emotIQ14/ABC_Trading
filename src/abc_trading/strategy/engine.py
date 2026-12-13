@@ -324,7 +324,7 @@ class MarketMakerEngine:
             cancel_actions = self._emit_cancels(resting, ts)
             self._plan_flatten(snap, st, inv, fair, orders, merges, takers)
         else:
-            self._plan_merge(inv, merges)
+            self._plan_merge(inv, orders, merges)
             if tripped:
                 cancel_actions = self._emit_cancels(resting, ts)
             else:
@@ -388,8 +388,10 @@ class MarketMakerEngine:
 
     # ------------------------------------------------------------------ planning
 
-    def _plan_merge(self, inv: MarketInventory, merges: list[Action]) -> None:
-        size = pairs_to_merge(inv, self.cfg, flatten=False)
+    def _plan_merge(
+        self, inv: MarketInventory, orders: Sequence[OpenOrder], merges: list[Action]
+    ) -> None:
+        size = self._mergeable(pairs_to_merge(inv, self.cfg, flatten=False), inv, orders)
         if size > 0.0:
             merges.append(MergePairs(inv.market_id, size))
             self._bump("merges")
@@ -405,14 +407,23 @@ class MarketMakerEngine:
         takers: list[PlaceOrder],
     ) -> None:
         pending: dict[Outcome, float] = {}
+        buying: dict[Outcome, float] = {}
         for o in orders:
-            if o.tif is TimeInForce.IOC and o.side is Side.SELL:
-                pending[o.token] = pending.get(o.token, 0.0) + o.remaining
+            if o.tif is TimeInForce.IOC:
+                book = pending if o.side is Side.SELL else buying
+                book[o.token] = book.get(o.token, 0.0) + o.remaining
         plan = plan_flatten(
-            snap=snap, inv=inv, fair=fair, cfg=self.cfg, fees=self.fees, pending_sells=pending
+            snap=snap,
+            inv=inv,
+            fair=fair,
+            cfg=self.cfg,
+            fees=self.fees,
+            pending_sells=pending,
+            pending_buys=buying,
         )
-        if plan.merge_size > 0.0:
-            merges.append(MergePairs(inv.market_id, plan.merge_size))
+        merge_size = self._mergeable(plan.merge_size, inv, orders)
+        if merge_size > 0.0:
+            merges.append(MergePairs(inv.market_id, merge_size))
             self._bump("merges")
         for sell in plan.sells:
             if self.risk.allow_orders(snap.ts, 1) == 0:
@@ -604,6 +615,24 @@ class MarketMakerEngine:
         self._next_id += 1
         tif = TimeInForce.IOC if ioc else TimeInForce.POST_ONLY
         return PlaceOrder(OrderRequest(client_id, market_id, token, side, price, size, tif))
+
+    @staticmethod
+    def _mergeable(size: float, inv: MarketInventory, orders: Sequence[OpenOrder]) -> float:
+        """``size`` capped to the whole pairs not offered by this market's open SELL orders.
+
+        The exchange refuses a merge of shares an open sell reserves (``PaperExchange.merge``).
+        With latency a buy can land after a flatten sell was sized (a resting bid whose cancel is
+        still in flight, for instance), so the pairs it makes may use shares that are being sold;
+        those are left to the sell instead of sending a merge the exchange would refuse.
+        """
+        if size <= 0.0:
+            return 0.0
+        free = min(
+            inv.qty[t] - sum(o.remaining for o in orders if o.side is Side.SELL and o.token is t)
+            for t in Outcome
+        )
+        capped = min(size, float(math.floor(free + EPS)))
+        return capped if capped >= 1.0 - EPS else 0.0
 
     def _bump(self, key: str, n: int = 1) -> None:
         self.stats[key] = self.stats.get(key, 0) + n

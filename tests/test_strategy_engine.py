@@ -549,6 +549,34 @@ def test_flatten_does_not_resend_a_pending_ioc_sell() -> None:
     assert actions == []  # the 40 shares are already being sold
 
 
+def test_flatten_does_not_sell_shares_an_in_flight_completion_buy_will_pair() -> None:
+    # A DOWN completion buy is still in flight when FLATTEN starts. Selling all 40 UP now would
+    # lock the shares the merge needs once the buy fills (the latency-3 refused merge of
+    # RESULTS 6.8); only the 15 UP the buy cannot pair are sold.
+    engine, _, _ = make_env(p_up=0.5)
+    give(engine, up=40)
+    buying = OpenOrder("ox", "cx", "m1", DOWN, BUY, 0.51, 25.0, 25.0, IOC, FL_TS, live=False)
+    actions = engine.on_snapshot(mksnap(FL_TS), [buying])
+    assert [(r.token, r.side, r.size) for r in places(actions)] == [(UP, SELL, 15.0)]
+
+
+@pytest.mark.parametrize("ts", [FL_TS, ACC_TS])
+def test_merge_never_uses_shares_an_open_sell_has_offered(ts: float) -> None:
+    # 33 of the 34 DOWN are being sold by an in-flight IOC (sized before a late UP fill made the
+    # 5 pairs). The exchange refuses to merge reserved shares, so only the 1 free pair is merged.
+    engine, _, _ = make_env(replace(CFG, pair=replace(CFG.pair, merge_min_pairs=1.0)), p_up=0.5)
+    give(engine, up=5, down=34)
+    selling = OpenOrder("ox", "cx", "m1", DOWN, SELL, 0.49, 33.0, 33.0, IOC, ts, live=False)
+    actions = engine.on_snapshot(mksnap(ts), [selling])
+    assert [a for a in actions if isinstance(a, MergePairs)] == [MergePairs("m1", 1.0)]
+    # Every free share offered: no merge at all.
+    engine, _, _ = make_env(replace(CFG, pair=replace(CFG.pair, merge_min_pairs=1.0)), p_up=0.5)
+    give(engine, up=5, down=34)
+    selling = OpenOrder("ox", "cx", "m1", DOWN, SELL, 0.49, 34.0, 34.0, IOC, ts, live=False)
+    actions = engine.on_snapshot(mksnap(ts), [selling])
+    assert not any(isinstance(a, MergePairs) for a in actions)
+
+
 @pytest.mark.parametrize("limit", [1, 2])
 def test_flatten_sells_respect_the_order_rate_limit(limit: int) -> None:
     # Three markets enter FLATTEN in the same second, each holding 50 unpaired UP that the model

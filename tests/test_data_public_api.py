@@ -28,6 +28,7 @@ import pytest
 import abc_trading.data.public_api as api
 from abc_trading.data.public_api import (
     DEFAULT_USER_AGENT,
+    MAX_JSON_DEPTH,
     DataError,
     PolymarketPublicClient,
     SpotClient,
@@ -758,6 +759,22 @@ def test_urllib_transport_deeply_nested_json_is_a_data_error(opening: bytes, dep
     transport = UrllibTransport(opener=FakeOpener(body))
     with pytest.raises(DataError, match="invalid JSON from https://example.test/p"):
         transport.get_json("https://example.test/p")
+
+
+@pytest.mark.parametrize("opening", [b"[", b'{"a":'], ids=["arrays", "objects"])
+def test_urllib_transport_nesting_limit_is_exact(opening: bytes) -> None:
+    # The limit is enforced by the client, not by the interpreter's stack, so it is the same on
+    # every supported Python version: MAX_JSON_DEPTH levels parse, one more does not.
+    closing, inner = (b"]", b"") if opening == b"[" else (b"}", b"1")
+
+    def nested(depth: int) -> bytes:
+        return opening * depth + inner + closing * depth
+
+    ok = UrllibTransport(opener=FakeOpener(nested(MAX_JSON_DEPTH)))
+    assert ok.get_json("https://example.test/p") is not None
+    deep = UrllibTransport(opener=FakeOpener(nested(MAX_JSON_DEPTH + 1)))
+    with pytest.raises(DataError, match="nested too deeply"):
+        deep.get_json("https://example.test/p")
 
 
 def test_urllib_transport_caps_response_size() -> None:

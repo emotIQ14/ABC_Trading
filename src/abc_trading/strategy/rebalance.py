@@ -30,8 +30,12 @@ Flatten (``plan_flatten``, 2.6)
     <= 0 or crossed book) nothing is sold and everything is held (``reason == "no_bid"``). A sale
     smaller than ``market.min_order_size`` is not placed and the dust is held. ``pending_sells`` are
     shares already offered by in-flight IOC sells; they are subtracted so a slow exchange is never
-    asked to sell the same shares twice. The sell size is not capped by the displayed bid size (the
-    IOC takes what the limit allows; the next snapshot re-plans the rest).
+    asked to sell the same shares twice. ``pending_buys`` are shares still to be bought by in-flight
+    IOC buys; those of the light token will pair with heavy shares, so that many heavy shares are
+    neither sold nor held now but left for the merge once the buy lands (if the buy misses, the
+    next snapshot re-plans and sells them). Without this, a flatten sell sized on the pre-fill
+    inventory locks shares that the merge after the fill needs. The sell size is not capped by the
+    displayed bid size (the IOC takes what the limit allows; the next snapshot re-plans the rest).
 """
 
 from __future__ import annotations
@@ -156,12 +160,15 @@ def plan_flatten(
     cfg: BotConfig,
     fees: FeeModel,
     pending_sells: Mapping[Outcome, float] | None = None,
+    pending_buys: Mapping[Outcome, float] | None = None,
 ) -> FlattenPlan:
     """Merge / sell / hold decision for the FLATTEN phase; see the module docstring."""
     merge = pairs_to_merge(inv, cfg, flatten=True)
     heavy, unpaired = inv.unpaired()
     if heavy is None:
         return FlattenPlan(merge, (), None, 0.0, REASON_FLAT)
+    pairing = 0.0 if pending_buys is None else max(0.0, pending_buys.get(heavy.opposite, 0.0))
+    unpaired = max(0.0, unpaired - pairing)
 
     book = snap.book(heavy)
     bid = book.best_bid
