@@ -30,7 +30,13 @@ CODE_HASH = hashlib.sha256(
 
 
 def trial_id(hyp) -> str:
-    return "H-" + hashlib.sha256(f"{hyp.name}|{CODE_HASH}".encode()).hexdigest()[:8]
+    """Stable per idea: the hypothesis name plus the source of its family function."""
+    import inspect
+
+    from .strategies import FAMILIES
+
+    src = inspect.getsource(FAMILIES[hyp.family])
+    return "H-" + hashlib.sha256(f"{hyp.name}|{src}".encode()).hexdigest()[:8]
 
 
 def _per_day_sr_all() -> list[float]:
@@ -49,7 +55,7 @@ def run(refresh_data: bool = True) -> dict:
         data.refresh()
     uni = data.load_universe()
     hyps = candidate_hypotheses()
-    panels = {k: (data.panel(uni[k]["symbols"], "close"), data.panel(uni[k]["symbols"], "open")) for k in ("etf", "crypto")}
+    panels = {k: (data.panel(uni[k]["symbols"], "close"), data.panel(uni[k]["symbols"], "open")) for k in ("etf", "crypto", "carry")}
 
     # pass 1: per-day Sharpe of each new trial so N and the variance include them
     pre = {}
@@ -98,7 +104,9 @@ def run(refresh_data: bool = True) -> dict:
 
     REGISTRY.write_text(json.dumps(approved, indent=1, default=float))
     # best rejected candidate = the incubation strategy (paper plumbing only, never promoted)
-    ranked = sorted(results, key=lambda r: (sum(r["gates"].values()), r["stats"]["sharpe_holdout"]), reverse=True)
+    # carry returns are synthetic (no basis or counterparty risk), so carry can never be the incubation pick
+    SYNTHETIC = {"carry"}
+    ranked = sorted([r for r in results if r["family"] not in SYNTHETIC], key=lambda r: (sum(r["gates"].values()), r["stats"]["sharpe_holdout"]), reverse=True)
     summary = {
         "ts": now, "ideas_tested": len(results), "n_trials_to_date": n_trials,
         "approved": [a["hypothesis"] for a in approved],

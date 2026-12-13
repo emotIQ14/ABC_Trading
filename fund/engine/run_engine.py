@@ -71,7 +71,7 @@ def bars_behind(last: pd.Timestamp, kind: str, today: dt.date) -> int:
     expected = today - dt.timedelta(days=1)
     if last.date() >= expected:
         return 0
-    if kind == "crypto":
+    if kind in ("crypto", "carry"):
         return (expected - last.date()).days
     return int(np.busday_count(last.date() + dt.timedelta(days=1), expected + dt.timedelta(days=1)))
 
@@ -95,7 +95,7 @@ def run(refresh: bool = True) -> dict:
         if rep["quarantined"] or rep["errors"]:
             log(f"data issues: quarantined={list(rep['quarantined'])} errors={list(rep['errors'])}")
 
-    kinds = {s: k for k in ("etf", "crypto") for s in uni[k]["symbols"]}
+    kinds = {s: k for k in ("etf", "crypto", "carry") for s in uni[k]["symbols"]}
     bars = data.load_bars(list(kinds))
     last_close = {s: float(b["close"].iloc[-1]) for s, b in bars.items()}
 

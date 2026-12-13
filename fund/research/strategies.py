@@ -103,3 +103,56 @@ def candidate_hypotheses() -> list[Hypothesis]:
                                  "Avoiding assets below their trend cuts drawdowns.",
                                  "Late exits and re-entries; cash drag in V-shaped recoveries."))
     return hs
+
+
+def carry(closes: pd.DataFrame, lookback: int, min_annual: float) -> pd.DataFrame:
+    """Funding carry: hold the delta-neutral carry while trailing funding pays more than
+    `min_annual` a year (on capital). closes are CARRY-XXX value indices."""
+    daily = closes.pct_change()
+    trailing = daily.rolling(lookback).mean() * 365
+    sig = (trailing > min_annual).astype(float)
+    return risk_balance(sig, closes)
+
+
+def breakout(closes: pd.DataFrame, lookback: int, r_mult: float = 2.0, max_bars: int = 12) -> pd.DataFrame:
+    """Breakout rule from the 'Strategy Researcher' screenshot: buy a close above the
+    `lookback`-bar high; stop 1R below, target 2R above, time exit after 12 bars.
+    R = 1.5 x daily EWMA vol x price. Checked at closes only (no intrabar look-ahead)."""
+    vol = ewma_vol(closes)
+    hi = closes.rolling(lookback).max().shift(1)
+    sig = pd.DataFrame(0.0, index=closes.index, columns=closes.columns)
+    for c in closes.columns:
+        p, h, v = closes[c].to_numpy(), hi[c].to_numpy(), vol[c].to_numpy()
+        pos, entry, r, held = 0, 0.0, 0.0, 0
+        out = np.zeros(len(p))
+        for i in range(len(p)):
+            if np.isnan(p[i]) or np.isnan(h[i]) or np.isnan(v[i]):
+                continue
+            if pos:
+                held += 1
+                if p[i] <= entry - r or p[i] >= entry + r_mult * r or held >= max_bars:
+                    pos = 0
+            elif p[i] > h[i]:
+                pos, entry, r, held = 1, p[i], 1.5 * v[i] * p[i], 0
+            out[i] = pos
+        sig[c] = out
+    return risk_balance(sig, closes)
+
+
+FAMILIES.update({"carry": carry, "breakout": breakout})
+_base_candidates = candidate_hypotheses
+
+
+def candidate_hypotheses() -> list[Hypothesis]:  # noqa: F811
+    hs = _base_candidates()
+    for lb in (3, 7):
+        for th in (0.0, 0.05):
+            hs.append(Hypothesis("carry", "carry", {"lookback": lb, "min_annual": th},
+                                 "Perp longs pay a premium to hold leverage; a hedged short collects it.",
+                                 "Funding compresses or flips; basis blowouts and exchange failure."))
+    for uni in ("etf", "crypto"):
+        for lb in (20, 55):
+            hs.append(Hypothesis("breakout", uni, {"lookback": lb},
+                                 "New highs attract flows; the screenshot's 20-bar rule with 2R/1R/12 bars.",
+                                 "False breakouts; edge eaten by entry delay and costs."))
+    return hs

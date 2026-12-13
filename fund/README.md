@@ -34,11 +34,17 @@ Sin look-ahead (test de prefijo) · ≥100 round trips · rentable con costes ×
 el 30 % final no visto · Sharpe > 0 en 5 de 6 ventanas · t > 3 · Deflated Sharpe ≥ 0,95 con N =
 todas las ideas probadas en `journal/trials/`.
 
-Primera ejecución (13-12-2026): 28 ideas (momentum, reversión a la media y filtro de tendencia
+Primera ejecución (13-12-2026): 28 ideas; ampliado el mismo día a 36 con carry de funding y breakout (momentum, reversión a la media y filtro de tendencia
 sobre 10 ETFs y BTC/ETH), **0 aprobadas**. Varias pasan 6 de 7 y caen en la Deflated Sharpe.
 Es el resultado que el paper describe como normal.
 
+El 13-12-2026 cambió el identificador de las pruebas (ahora es estable por idea: nombre + código de su
+familia). Las 28 pruebas con el identificador antiguo se movieron a `journal/trials_legacy/` sin borrarse;
+eran las mismas ideas, así que contarlas dos veces habría inflado N.
+
 ## Limitaciones conocidas
+
+- Carry de funding: rendimiento sintético (funding / 1,5) sin riesgo de base spot-perpetuo ni de contraparte.
 
 - Universo elegido hoy: ETFs y monedas vivas, sesgo de supervivencia leve.
 - Los mejores candidatos long-only son en buena parte beta de mercado con control de drawdown;

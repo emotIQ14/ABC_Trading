@@ -122,6 +122,12 @@ def refresh(start: str | None = None) -> dict:
                     report["ok"].append(sym)
             except Exception as e:  # network or provider failure
                 report["errors"][sym] = repr(e)[:300]
+    try:
+        carry = refresh_carry()
+        report["ok"] += carry["ok"]
+        report["errors"].update(carry["errors"])
+    except Exception as e:
+        report["errors"]["carry"] = repr(e)[:300]
     report["ts"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     (ROOT / "data" / "last_refresh.json").write_text(json.dumps(report, indent=1))
     return report
@@ -144,3 +150,53 @@ def panel(symbols: list[str], field: str) -> pd.DataFrame:
 
 if __name__ == "__main__":
     print(json.dumps(refresh(), indent=1))
+
+
+# ---- funding-rate carry (synthetic instrument) -------------------------------------
+# CARRY-XXX is the value of 1 unit of capital in a delta-neutral cash-and-carry:
+# long spot + short perpetual, sized so capital = 1.5 x notional (2x max perp
+# leverage under the EU CFD rules). Its daily return is the day's summed funding
+# divided by 1.5. Spot-perp basis moves are NOT modelled (they mean-revert but add
+# noise and mark-to-market risk); see README.
+CAPITAL_PER_NOTIONAL = 1.5
+
+
+def _funding_history(pair: str, start: str) -> pd.Series:
+    import ccxt
+
+    ex = ccxt.binance({"enableRateLimit": True, "timeout": 30000})
+    since = ex.parse8601(f"{start}T00:00:00Z")
+    rows = []
+    while True:
+        batch = ex.fetch_funding_rate_history(pair, since=since, limit=1000)
+        if not batch:
+            break
+        rows += [(b["timestamp"], b["fundingRate"]) for b in batch]
+        since = batch[-1]["timestamp"] + 1
+        if len(batch) < 1000:
+            break
+    s = pd.Series({pd.Timestamp(t, unit="ms", tz="UTC").date(): 0.0 for t, _ in rows})
+    df = pd.DataFrame(rows, columns=["ts", "rate"])
+    df["date"] = pd.to_datetime(df.ts, unit="ms", utc=True).dt.date
+    s = df.groupby("date")["rate"].sum()
+    s.index = pd.DatetimeIndex(s.index, name="date")
+    return s
+
+
+def refresh_carry() -> dict:
+    uni = load_universe()
+    rep = {"ok": [], "errors": {}}
+    today = _today_utc()
+    for sym in uni.get("carry", {}).get("symbols", []):
+        coin = sym.split("-")[1]
+        try:
+            f = _funding_history(f"{coin}/USDT:USDT", "2020-01-01")
+            f = f[f.index < pd.Timestamp(today)]
+            idx = (1 + f / CAPITAL_PER_NOTIONAL).cumprod()
+            df = pd.DataFrame({"open": idx.shift(1).fillna(1.0), "high": idx, "low": idx, "close": idx,
+                               "volume": 0.0, "funding": f})
+            df.to_csv(RAW / f"{sym}.csv")
+            rep["ok"].append(sym)
+        except Exception as e:
+            rep["errors"][sym] = repr(e)[:300]
+    return rep
