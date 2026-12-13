@@ -24,3 +24,11 @@ periods_per_year = 365
 fee_bps = 10.0    # 4 legs (spot + perp, in and out) at taker fees, per unit of capital
 slip_bps = 4.0
 symbols = ["CARRY-BTC", "CARRY-ETH"]
+
+[pilot]
+# Real-money pilot universe. Backtest proxies (US ETFs, long history); live orders would use the
+# UCITS equivalents: SPY->IWDA/EUNL, IEF->CBU0/IBTM, GLD->IGLN/SGLN, DBC->ICOM (to verify at IBKR).
+periods_per_year = 252
+fee_bps = 5.0     # IBKR Europe tiered 0.05% (minimum per order modelled in the sizing note, not here)
+slip_bps = 3.0
+symbols = ["SPY", "IEF", "GLD", "DBC"]

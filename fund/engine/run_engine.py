@@ -58,6 +58,14 @@ def active_strategies(cfg: dict) -> list[dict]:
         a["stage"] = "paper"
     if approved:
         return approved
+    name = cfg.get("incubation_strategy")
+    if cfg.get("incubation") and name:  # operator picked the incubation strategy by name
+        for p in sorted((ROOT / "journal" / "trials").glob("*.json")):
+            rec = json.loads(p.read_text())
+            if rec.get("hypothesis") == name and "stats" in rec:
+                rec["stage"] = "incubation"
+                return [rec]
+        log(f"incubation_strategy {name} not found in journal/trials; falling back to the automatic pick")
     inc = ROOT / "registry" / "incubation.json"
     if cfg.get("incubation") and inc.exists():
         s = json.loads(inc.read_text())
@@ -95,7 +103,7 @@ def run(refresh: bool = True) -> dict:
         if rep["quarantined"] or rep["errors"]:
             log(f"data issues: quarantined={list(rep['quarantined'])} errors={list(rep['errors'])}")
 
-    kinds = {s: k for k in ("etf", "crypto", "carry") for s in uni[k]["symbols"]}
+    kinds = {s: k for k in ("etf", "crypto", "carry", "pilot") for s in uni[k]["symbols"]}
     bars = data.load_bars(list(kinds))
     last_close = {s: float(b["close"].iloc[-1]) for s, b in bars.items()}
 
@@ -158,6 +166,7 @@ def run(refresh: bool = True) -> dict:
             targets[s] = targets.get(s, 0.0) + w_strat * float(w)
     targets = scale_to_gross(targets, limits.max_gross_exposure)
 
+    drift = float(cfg.get("rebalance_drift", 0.5))
     if not halted:
         # unfilled rebalances from an earlier run today are replaced, never stacked
         broker.s["pending"] = [o for o in broker.s["pending"] if o["reason"] != "rebalance"]
@@ -169,8 +178,11 @@ def run(refresh: bool = True) -> dict:
             tgt_val = targets.get(s, 0.0) * eq
             cur_val = broker.s["positions"].get(s, 0.0) * last_close[s]
             diff = tgt_val - cur_val
-            if abs(diff) < MIN_TRADE_FRACTION * eq and not (tgt_val == 0 and cur_val != 0):
-                continue
+            opening_or_closing = (tgt_val == 0) != (cur_val == 0)
+            if not opening_or_closing:
+                # resize an open position only when it is far from target: every order pays a minimum commission
+                if abs(diff) < MIN_TRADE_FRACTION * eq or abs(diff) < drift * abs(cur_val):
+                    continue
             wanted.append((abs(tgt_val) - abs(cur_val), s, diff))
         for dgross, s, diff in sorted(wanted):  # reduce exposure first
             qty = diff / last_close[s]

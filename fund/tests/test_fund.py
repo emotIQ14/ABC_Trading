@@ -158,3 +158,13 @@ def test_validation_flags_reverted_spike_but_not_a_crash():
     neg = df.copy()
     neg.iloc[10, 4] = -5
     assert "negative volume" in data.validate(neg, "crypto")
+
+
+def test_engine_config_names_an_existing_hypothesis():
+    import tomllib
+
+    from research.strategies import candidate_hypotheses
+
+    cfg = tomllib.loads((ROOT / "config" / "engine.toml").read_text())
+    names = {h.name for h in candidate_hypotheses()}
+    assert cfg.get("incubation_strategy") in names

@@ -150,6 +150,9 @@ def candidate_hypotheses() -> list[Hypothesis]:  # noqa: F811
             hs.append(Hypothesis("carry", "carry", {"lookback": lb, "min_annual": th},
                                  "Perp longs pay a premium to hold leverage; a hedged short collects it.",
                                  "Funding compresses or flips; basis blowouts and exchange failure."))
+    hs.append(Hypothesis("trend", "pilot", {"window": 200},
+                         "Faber (2007) trend rule on the 4-asset real-money pilot universe.",
+                         "Whipsaw around the average; commissions on a small account."))
     for uni in ("etf", "crypto"):
         for lb in (20, 55):
             hs.append(Hypothesis("breakout", uni, {"lookback": lb},

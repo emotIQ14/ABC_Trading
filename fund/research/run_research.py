@@ -55,7 +55,7 @@ def run(refresh_data: bool = True) -> dict:
         data.refresh()
     uni = data.load_universe()
     hyps = candidate_hypotheses()
-    panels = {k: (data.panel(uni[k]["symbols"], "close"), data.panel(uni[k]["symbols"], "open")) for k in ("etf", "crypto", "carry")}
+    panels = {k: (data.panel(uni[k]["symbols"], "close"), data.panel(uni[k]["symbols"], "open")) for k in ("etf", "crypto", "carry", "pilot")}
 
     # pass 1: per-day Sharpe of each new trial so N and the variance include them
     pre = {}
