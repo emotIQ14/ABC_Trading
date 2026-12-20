@@ -45,7 +45,7 @@ Tres cerrojos; si falta cualquiera, el modo baja a uno más seguro:
    approved_on = 2027-01-31
    account = "U1234567"
    max_capital_eur = 3000
-   start_at_eur = 400
+   start_at_eur = 2000
    ```
    El bot no compra nada hasta que la cuenta llega una vez a `start_at_eur`. Si el fichero falta, la cuenta no coincide, la fecha es futura o el patrimonio supera el tope en más de un
    10%, el bot corre en sombra.

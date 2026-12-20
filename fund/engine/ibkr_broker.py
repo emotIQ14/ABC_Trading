@@ -8,7 +8,7 @@ Three locks decide what this module may do. Any lock missing means a safer mode:
                               approved_on = 2027-01-31
                               account = "U1234567"
                               max_capital_eur = 3000
-                              start_at_eur = 400
+                              start_at_eur = 2000
 
   paper  : this module does nothing; the simulated PaperBroker is the only broker.
   shadow : locks 1 (shadow or live) and 2. Reads the account, resolves the contracts, computes
@@ -53,7 +53,7 @@ ENV_KEYS = ("IBKR_HOST", "IBKR_PORT", "IBKR_CLIENT_ID", "IBKR_ACCOUNT")
 ORDER_REF = "abcfund"
 LIMIT_BAND = 0.005          # limit price within 0.5% of the reference price
 CAPITAL_TOLERANCE = 1.10    # live stops if net liquidation exceeds the approved capital by >10%
-START_AT_EUR = 400.0        # Ander, 2026-12-20: start investing when the account reaches 400 EUR
+START_AT_EUR = 2000.0       # Ander, 2026-12-20: aims to fund the account with 2,000 EUR before going live
 FLOW_TOLERANCE = 0.02       # unexplained equity changes above 2% are deposits or withdrawals, not returns
 MIN_TRADE_FRACTION = 0.02   # same rule as the paper engine
 
@@ -127,7 +127,7 @@ def resolve_mode(cfg: dict, env: dict | None = None, today: dt.date | None = Non
         problems.append("max_capital_eur must be a positive number")
     start = appr.get("start_at_eur")
     if not isinstance(start, (int, float)) or isinstance(start, bool) or start < 0:
-        problems.append("start_at_eur must be a number, for example 400")
+        problems.append("start_at_eur must be a number, for example 2000")
     if problems:
         return Mode("shadow", ["live requested but " + "; ".join(problems)], e)
     return Mode("live", ["all three locks present"], e, appr)
