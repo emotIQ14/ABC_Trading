@@ -8,3 +8,4 @@ incubation_strategy = "trend_pilot_window200"
 # Resize an open position only when it is off target by at least this fraction of its value
 # (opening and closing always trade). 0.5 cuts orders from ~90 to ~34 a year in the backtest.
 rebalance_drift = 0.5
+broker = "shadow"

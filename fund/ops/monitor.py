@@ -84,7 +84,14 @@ def run() -> dict:
     if isinstance(ib, dict) and ib.get("started") and not announced:
         alert(f"La cuenta de IBKR ha llegado a {ib['start_at_eur']:.0f} EUR ({ib['equity']:.2f})")
         announced = True
-    state = {"start_announced": announced, "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "checks": res,
+    # shadow sends no orders, so a missed connection is a notice (once per run), never a KILL
+    missed = prev.get("shadow_missed")
+    if isinstance(ib, dict) and ib.get("mode") == "shadow" and ib.get("error"):
+        ts = json.loads(hb_path.read_text())["ts"]
+        if ts != missed:
+            alert("El bot no pudo leer IBKR esta noche: abre IB Gateway y entra")
+            missed = ts
+    state = {"shadow_missed": missed, "start_announced": announced, "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "checks": res,
              "fails": fails, "kill_created": killed}
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=1))
