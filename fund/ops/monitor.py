@@ -77,7 +77,14 @@ def run() -> dict:
                        timeout=60, check=False, capture_output=True)
     elif any(res.values()):
         alert("Aviso: " + ", ".join(f"{n} ({p})" for n, p in res.items() if p))
-    state = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "checks": res,
+    # tell the operator once when the IBKR account reaches the starting capital
+    hb_path = ROOT / "state" / "heartbeat.json"
+    ib = json.loads(hb_path.read_text()).get("ibkr") if hb_path.exists() else None
+    announced = prev.get("start_announced", False)
+    if isinstance(ib, dict) and ib.get("started") and not announced:
+        alert(f"La cuenta de IBKR ha llegado a {ib['start_at_eur']:.0f} EUR ({ib['equity']:.2f})")
+        announced = True
+    state = {"start_announced": announced, "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "checks": res,
              "fails": fails, "kill_created": killed}
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=1))

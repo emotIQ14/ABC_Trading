@@ -8,13 +8,17 @@ Three locks decide what this module may do. Any lock missing means a safer mode:
                               approved_on = 2027-01-31
                               account = "U1234567"
                               max_capital_eur = 3000
+                              start_at_eur = 400
 
   paper  : this module does nothing; the simulated PaperBroker is the only broker.
-  shadow : locks 1 (shadow or live) and 2. Connects READ-ONLY, reads the account, resolves the
-           contracts, computes the orders it would send and writes them to journal/ibkr_orders.jsonl.
-           Nothing is ever sent: the API session itself refuses orders.
+  shadow : locks 1 (shadow or live) and 2. Reads the account, resolves the contracts, computes
+           the orders it would send and writes them to journal/ibkr_orders.jsonl. Nothing is sent:
+           the session is wrapped in NoOrders, which raises on any order or cancel call. ib_async's
+           readonly flag only skips order queries at connect; the broker-side lock is the
+           "Read-Only API" box in IB Gateway, which should stay ticked until live.
   live   : all three locks, the account in LIVE_APPROVED equals IBKR_ACCOUNT, approved_on is not in
            the future, and the account's net liquidation is within max_capital_eur (+10%).
+           The first order waits until the account has reached start_at_eur once.
            Only then are limit orders sent. A live request that fails a check runs as shadow.
 
 Every order still passes engine.risk.pre_trade. Orders are DAY limit orders within +-0.5% of the
@@ -49,11 +53,27 @@ ENV_KEYS = ("IBKR_HOST", "IBKR_PORT", "IBKR_CLIENT_ID", "IBKR_ACCOUNT")
 ORDER_REF = "abcfund"
 LIMIT_BAND = 0.005          # limit price within 0.5% of the reference price
 CAPITAL_TOLERANCE = 1.10    # live stops if net liquidation exceeds the approved capital by >10%
+START_AT_EUR = 400.0        # Ander, 2026-12-20: start investing when the account reaches 400 EUR
+FLOW_TOLERANCE = 0.02       # unexplained equity changes above 2% are deposits or withdrawals, not returns
 MIN_TRADE_FRACTION = 0.02   # same rule as the paper engine
 
 
 class IBKRError(Exception):
     pass
+
+
+class NoOrders:
+    """Wraps an IB session so that no order or cancel can leave it. Used for everything but live."""
+    BLOCKED = {"placeOrder", "cancelOrder", "reqGlobalCancel", "bracketOrder", "oneCancelsAll",
+               "exerciseOptions", "client", "wrapper"}
+
+    def __init__(self, ib):
+        self._ib = ib
+
+    def __getattr__(self, name):
+        if name in self.BLOCKED:
+            raise IBKRError(f"{name} is blocked outside live mode")
+        return getattr(self._ib, name)
 
 
 @dataclass
@@ -105,6 +125,9 @@ def resolve_mode(cfg: dict, env: dict | None = None, today: dt.date | None = Non
     cap = appr.get("max_capital_eur")
     if not isinstance(cap, (int, float)) or isinstance(cap, bool) or cap <= 0:
         problems.append("max_capital_eur must be a positive number")
+    start = appr.get("start_at_eur")
+    if not isinstance(start, (int, float)) or isinstance(start, bool) or start < 0:
+        problems.append("start_at_eur must be a number, for example 400")
     if problems:
         return Mode("shadow", ["live requested but " + "; ".join(problems)], e)
     return Mode("live", ["all three locks present"], e, appr)
@@ -160,6 +183,21 @@ def reference_price(ib, contract, today: dt.date, max_age_bars: int) -> tuple[fl
     return float(p), "delayed snapshot"
 
 
+def fx_to_base(ib, currency: str, base: str) -> float | None:
+    """Units of `base` per unit of `currency`, from IBKR's last daily midpoint. None if unknown."""
+    if currency == base:
+        return 1.0
+    from ib_async import Forex
+
+    try:
+        bars = ib.reqHistoricalData(Forex(base + currency), endDateTime="", durationStr="10 D",
+                                    barSizeSetting="1 day", whatToShow="MIDPOINT", useRTH=True)
+        px = float(bars[-1].close)
+    except Exception:
+        return None
+    return 1 / px if px > 0 else None
+
+
 def _connect(mode: Mode):
     from ib_async import IB
 
@@ -182,7 +220,37 @@ def _net_liquidation(ib, account: str) -> tuple[float, str]:
 def _load_state(path: Path) -> dict:
     if path.exists():
         return json.loads(path.read_text())
-    return {"equity_history": [], "peak": None, "halted": None, "positions": {}, "last_sent": {}}
+    return {"equity_history": [], "halted": None, "positions": {}, "last_sent": {}, "started": False}
+
+
+def performance(st: dict, today: dt.date, eq: float, positions: dict, prices: dict) -> tuple[float, float, float]:
+    """(day return, drawdown, flow), with deposits and withdrawals taken out.
+
+    The day's return is yesterday's positions times their price change. What is left of the equity
+    change counts as return too when it is small (fees, interest, fill price) and as a cash flow when
+    it exceeds FLOW_TOLERANCE. Returns compound into an index; drawdown is measured on that index."""
+    last = st.get("snapshot")
+    if last and last["date"] != str(today):
+        st["prev"] = last
+    prev = st.get("prev")
+    day_ret, flow, index = 0.0, 0.0, 1.0
+    if prev:
+        index = prev["index"]
+        if prev["equity"] > 0:
+            pnl = sum(q * (prices[s] - prev["prices"][s]) for s, q in prev["positions"].items()
+                      if s in prices and s in prev["prices"])
+            rest = eq - prev["equity"] - pnl
+            if abs(rest) > FLOW_TOLERANCE * prev["equity"]:
+                flow = rest
+            else:
+                pnl += rest
+            day_ret = pnl / prev["equity"]
+        else:
+            flow = eq
+    index *= 1 + day_ret
+    st["index_peak"] = max(st.get("index_peak", 1.0), index)
+    st["snapshot"] = {"date": str(today), "equity": eq, "positions": positions, "prices": prices, "index": index}
+    return day_ret, index / st["index_peak"] - 1, flow
 
 
 def _append_orders(path: Path, rows: list[dict]) -> None:
@@ -238,6 +306,8 @@ def run_cycle(mode: Mode, targets: dict[str, float] | None, limits: Limits, drif
         return out
     own_ib = ib is None
     ib = ib or _connect(mode)
+    if mode.mode != "live":
+        ib = NoOrders(ib)
     try:
         acct = mode.env["IBKR_ACCOUNT"]
         if acct not in (ib.managedAccounts() or []):
@@ -268,15 +338,34 @@ def run_cycle(mode: Mode, targets: dict[str, float] | None, limits: Limits, drif
         if diffs:
             log(f"IBKR reconciliation: positions differ from expected {diffs} (unfilled limit, manual trade or corporate action)")
 
+        # prices in the account's currency, local in the listing's
+        prices, local, notes = {}, {}, {}
+        for s in sorted((set(targets or {}) & set(contracts)) | set(positions)):
+            p, note = reference_price(ib, contracts[s], today, limits.max_data_age_bars)
+            notes[s] = note
+            fx = fx_to_base(ib, contracts[s].currency, ccy) if p is not None else None
+            if p is None or fx is None:
+                out["rejects"].append({"symbol": s, "reason": note if p is None else
+                                       f"no {contracts[s].currency}/{ccy} rate from IBKR"})
+            else:
+                local[s], prices[s] = p, p * fx
+        unpriced = sorted(set(positions) - set(prices))
+
         hist = st["equity_history"]
-        prev = hist[-1]["equity"] if hist else eq
+        day_ret, dd, flow = 0.0, 0.0, 0.0
+        if not unpriced:  # a held fund without a price leaves the index where it was; orders stop below
+            day_ret, dd, flow = performance(st, today, eq, positions, prices)
+        row = {"date": str(today), "equity": round(eq, 2), "flow": round(flow, 2)}
         if hist and hist[-1]["date"] == str(today):
-            hist[-1]["equity"] = round(eq, 2)
-            prev = hist[-2]["equity"] if len(hist) > 1 else eq
+            hist[-1] = row
         else:
-            hist.append({"date": str(today), "equity": round(eq, 2)})
-        st["peak"] = max(st["peak"] or eq, eq)
-        dd, day_ret = eq / st["peak"] - 1, (eq / prev - 1 if prev else 0.0)
+            hist.append(row)
+        if flow:
+            log(f"IBKR cash flow {flow:+,.2f} {ccy}: not counted as profit or loss")
+        start_at = mode.approval["start_at_eur"] if mode.mode == "live" else START_AT_EUR
+        if eq >= start_at:
+            st["started"] = True
+        out.update(start_at_eur=start_at, started=st.get("started", False), flow=round(flow, 2))
         out.update(equity=round(eq, 2), currency=ccy, drawdown=round(dd, 4), day_return=round(day_ret, 4),
                    positions=positions, unmanaged=unmanaged)
 
@@ -296,6 +385,10 @@ def run_cycle(mode: Mode, targets: dict[str, float] | None, limits: Limits, drif
             why_no_orders.append(blocked)
         if targets is None and not flatten:
             why_no_orders.append("no active strategy: positions are left as they are")
+        if unpriced:
+            why_no_orders.append(f"cannot price open positions {unpriced}")
+        if mode.mode == "live" and not st.get("started") and not positions:
+            why_no_orders.append(f"waiting for {start_at:,.0f} {ccy}: the account has {eq:,.2f}")
         if unmanaged:
             why_no_orders.append(f"positions the bot does not manage: {unmanaged}")
         if mode.mode == "live" and eq > mode.approval["max_capital_eur"] * CAPITAL_TOLERANCE:
@@ -303,8 +396,8 @@ def run_cycle(mode: Mode, targets: dict[str, float] | None, limits: Limits, drif
             why_no_orders.append(f"net liquidation {eq:,.0f} {ccy} above approved {mode.approval['max_capital_eur']:,.0f}")
 
         if flatten:
-            # a drawdown breach overrides every other block except unmanaged positions and the capital lock
-            why_no_orders = [w for w in why_no_orders if w.startswith(("positions the bot", "net liquidation"))]
+            # a drawdown breach overrides every other block except missing prices, unmanaged positions and the capital lock
+            why_no_orders = [w for w in why_no_orders if w.startswith(("positions the bot", "net liquidation", "cannot price"))]
             targets, halted = {}, False
             log(f"IBKR BREACH max_drawdown {dd:.2%}: flattening; operator must clear 'halted' in {state_path.name}")
         tradable = {} if targets is None else {s: w for s, w in targets.items() if s in contracts}
@@ -313,55 +406,60 @@ def run_cycle(mode: Mode, targets: dict[str, float] | None, limits: Limits, drif
                 out["rejects"].append({"symbol": s, "reason": f"no IBKR contract ({failed.get(s, 'not in instruments.toml')})"})
 
         sent_now: dict[str, float] = {}
-        rows = []
+        rows, trades = [], []
         if why_no_orders:
             out["no_orders"] = why_no_orders
             log("IBKR no orders today: " + "; ".join(why_no_orders))
         else:
-            prices, notes = {}, {}
-            for s in set(tradable) | set(positions):
-                p, note = reference_price(ib, contracts[s], today, limits.max_data_age_bars)
-                notes[s] = note
-                if p is None:
-                    out["rejects"].append({"symbol": s, "reason": note})
-                else:
-                    prices[s] = p
-            if set(positions) - set(prices):
-                out["no_orders"] = [f"cannot price open positions {sorted(set(positions) - set(prices))}"]
-                log("IBKR no orders today: " + out["no_orders"][0])
-            else:
-                from ib_async import LimitOrder
+            from ib_async import LimitOrder
 
-                if mode.mode == "live":  # yesterday's unfilled DAY orders are gone; drop any of ours still open
-                    for t in ib.openTrades():
-                        if getattr(t.order, "orderRef", "") == ORDER_REF:
-                            ib.cancelOrder(t.order)
-                gross = sum(abs(q) * prices[s] for s, q in positions.items())
-                for dgross, s, qty in plan_rebalance(tradable, positions, prices, eq, drift):
-                    try:
+            if mode.mode == "live":  # yesterday's unfilled DAY orders are gone; drop any of ours still open
+                for t in ib.openTrades():
+                    if getattr(t.order, "orderRef", "") == ORDER_REF:
+                        ib.cancelOrder(t.order)
+            gross = sum(abs(q) * prices[s] for s, q in positions.items())
+            for dgross, s, qty in plan_rebalance(tradable, positions, prices, eq, drift):
+                if mode.mode == "live" and qty > 0 and contracts[s].currency != ccy:
+                    why = f"needs {contracts[s].currency}; the bot does not exchange currency"
+                    out["rejects"].append({"symbol": s, "reason": why})
+                    log(f"IBKR REJECT {s} {qty:+d}: {why}")
+                    continue
+                try:
+                    if dgross >= 0 or halted:  # the size limit must never stop an order that reduces risk
                         pre_trade(qty, prices[s], gross + dgross, eq, limits, halted)
-                    except Reject as r:
-                        out["rejects"].append({"symbol": s, "reason": str(r)})
-                        log(f"IBKR REJECT {s} {qty:+d}: {r}")
-                        continue
-                    gross += dgross
-                    c = contracts[s]
-                    lmt = limit_price(qty, prices[s])
-                    row = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "mode": mode.mode,
-                           "proxy": s, "symbol": c.localSymbol or c.symbol, "exchange": c.exchange,
-                           "currency": c.currency, "conId": c.conId, "action": "BUY" if qty > 0 else "SELL",
-                           "qty": abs(qty), "limit": lmt, "ref_price": prices[s], "ref": notes[s],
-                           "target_weight": round(tradable.get(s, 0.0), 4), "sent": False}
-                    if mode.mode == "live":
-                        order = LimitOrder(row["action"], abs(qty), lmt, tif="DAY", account=acct, orderRef=ORDER_REF)
-                        trade = ib.placeOrder(c, order)
-                        row["sent"], row["order_id"] = True, getattr(trade.order, "orderId", None)
-                        sent_now[s] = float(qty)
-                        log(f"IBKR LIVE {row['action']} {abs(qty)} {row['symbol']} limit {lmt} {c.currency}")
-                    else:
-                        log(f"IBKR SHADOW would {row['action']} {abs(qty)} {row['symbol']} limit {lmt} {c.currency}")
-                    rows.append(row)
-                    out["orders"].append(row)
+                except Reject as r:
+                    out["rejects"].append({"symbol": s, "reason": str(r)})
+                    log(f"IBKR REJECT {s} {qty:+d}: {r}")
+                    continue
+                gross += dgross
+                c = contracts[s]
+                lmt = limit_price(qty, local[s])
+                row = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "mode": mode.mode,
+                       "proxy": s, "symbol": c.localSymbol or c.symbol, "exchange": c.exchange,
+                       "currency": c.currency, "conId": c.conId, "action": "BUY" if qty > 0 else "SELL",
+                       "qty": abs(qty), "limit": lmt, "ref_price": local[s], "ref": notes[s],
+                       "target_weight": round(tradable.get(s, 0.0), 4), "sent": False}
+                if mode.mode == "live":
+                    order = LimitOrder(row["action"], abs(qty), lmt, tif="DAY", account=acct, orderRef=ORDER_REF)
+                    trade = ib.placeOrder(c, order)
+                    row["sent"], row["order_id"] = True, getattr(trade.order, "orderId", None)
+                    sent_now[s] = float(qty)
+                    trades.append((s, trade, row))
+                    log(f"IBKR LIVE {row['action']} {abs(qty)} {row['symbol']} limit {lmt} {c.currency}")
+                else:
+                    log(f"IBKR SHADOW would {row['action']} {abs(qty)} {row['symbol']} limit {lmt} {c.currency}")
+                rows.append(row)
+                out["orders"].append(row)
+        if trades:
+            ib.sleep(5)  # let IBKR answer before disconnecting
+            for s, trade, row in trades:
+                row["status"] = trade.orderStatus.status
+                if row["status"] in ("Cancelled", "ApiCancelled", "Inactive"):
+                    row["sent"] = False
+                    sent_now.pop(s, None)
+                    why = trade.log[-1].message if trade.log else ""
+                    out["rejects"].append({"symbol": s, "reason": f"IBKR {row['status']}: {why}"})
+                    log(f"IBKR refused {row['action']} {row['qty']} {row['symbol']}: {row['status']} {why}")
         _append_orders(order_log, rows)
         st["positions"], st["last_sent"] = positions, sent_now
         st["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -382,6 +480,7 @@ def kill(mode: Mode, ib=None, log=print) -> str:
     ib = ib or _connect(mode)
     try:
         ib.reqGlobalCancel()
+        ib.sleep(3)
         log("IBKR KILL: global cancel sent")
         return "global cancel sent"
     finally:
@@ -394,7 +493,7 @@ def check(mode: Mode, log=print) -> dict:
     if mode.mode == "paper":
         return {"mode": "paper", "reasons": mode.reasons}
     ro = Mode("shadow", mode.reasons, mode.env)
-    ib = _connect(ro)
+    ib = NoOrders(_connect(ro))
     try:
         acct = mode.env["IBKR_ACCOUNT"]
         contracts, failed = resolve_contracts(ib, load_instruments())

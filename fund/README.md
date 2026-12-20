@@ -45,16 +45,24 @@ Tres cerrojos; si falta cualquiera, el modo baja a uno más seguro:
    approved_on = 2027-01-31
    account = "U1234567"
    max_capital_eur = 3000
+   start_at_eur = 400
    ```
-   Si falta, la cuenta no coincide, la fecha es futura o el patrimonio supera el tope en más de un
+   El bot no compra nada hasta que la cuenta llega una vez a `start_at_eur`. Si el fichero falta, la cuenta no coincide, la fecha es futura o el patrimonio supera el tope en más de un
    10%, el bot corre en sombra.
 
-Modo sombra: se conecta en solo lectura (la API no admite órdenes en esa sesión), concilia posiciones
+Modo sombra: el código bloquea cualquier envío o cancelación de órdenes (el cerrojo del lado de IBKR es la casilla «Read-Only API» de Gateway, déjala marcada), concilia posiciones
 y escribe en `journal/ibkr_orders.jsonl` las órdenes que habría enviado. Modo real: órdenes
 limitadas DAY a ±0,5% del último cierre, solo acciones enteras, etiqueta `abcfund`; todas pasan el
 control pre-trade. Bloqueos propios: caída diaria −2%, drawdown −15% (liquida), datos viejos,
 posiciones que el bot no gestiona, sin estrategia activa. `KILL` cancela todas las órdenes abiertas
 en IBKR (`reqGlobalCancel`), también desde el monitor.
+
+Los ingresos y retiradas no cuentan como ganancia ni pérdida: la caída máxima se mide sobre un índice
+de rentabilidad. `research/small_account.py` simula cuentas pequeñas (participaciones enteras, 1,25 €
+mínimo por orden).
+
+Con Gateway abierto y dentro de la cuenta real, `./ops/activar_sombra.sh` hace los pasos 4 y 5: elige
+la cuenta sin posiciones, te la enseña, pide confirmación y despliega en sombra (nunca en real).
 
 Puesta en marcha:
 1. Instala IB Gateway (versión estable) desde la web de IBKR y entra con tu cuenta **paper** de IBKR.

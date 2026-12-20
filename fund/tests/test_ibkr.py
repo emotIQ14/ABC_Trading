@@ -20,17 +20,23 @@ INSTR = {
 
 
 def _approval(tmp_path, **kw):
-    vals = {"approved_on": "2027-01-31", "account": '"DU123"', "max_capital_eur": "3000", **kw}
+    vals = {"approved_on": "2027-01-31", "account": '"DU123"', "max_capital_eur": "3000",
+            "start_at_eur": "400", **kw}
     p = tmp_path / "LIVE_APPROVED"
     p.write_text("".join(f"{k} = {v}\n" for k, v in vals.items()))
     return p
 
 
 class FakeIB:
+    status = "Submitted"
+
+    def sleep(self, s):
+        pass
+
     def __init__(self, equity=3000.0, positions=(), listings=None, prices=None, open_trades=()):
         self.equity, self.pos = equity, list(positions)
         self.listings = listings or {("IE00B4L5Y983", "IBIS"): 1, ("IE00B3VWN518", "IBIS"): 1}
-        self.prices = prices or {101: 100.0, 202: 50.0}
+        self.prices = {0: 1.25, **(prices or {101: 100.0, 202: 50.0})}  # conId 0 = EURUSD
         self.placed, self.cancelled, self.global_cancel, self.trades = [], [], 0, list(open_trades)
 
     def managedAccounts(self):
@@ -61,7 +67,7 @@ class FakeIB:
     def placeOrder(self, c, o):
         o.orderId = len(self.placed) + 1
         self.placed.append((c, o))
-        return SimpleNamespace(order=o)
+        return SimpleNamespace(order=o, orderStatus=SimpleNamespace(status=self.status), log=[])
 
     def reqGlobalCancel(self):
         self.global_cancel += 1
@@ -125,7 +131,7 @@ def test_shadow_computes_orders_and_sends_nothing(tmp_path):
 
 
 def test_live_sends_limit_orders_and_cancels_its_old_ones(tmp_path):
-    mode = ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000})
+    mode = ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400})
     old = SimpleNamespace(order=SimpleNamespace(orderRef="abcfund"))
     other = SimpleNamespace(order=SimpleNamespace(orderRef="manual"))
     fake = FakeIB(open_trades=[old, other])
@@ -141,13 +147,13 @@ def test_live_sends_limit_orders_and_cancels_its_old_ones(tmp_path):
 
 def test_live_stops_above_the_approved_capital(tmp_path):
     fake = FakeIB(equity=5000.0)
-    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000}), fake)
+    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), fake)
     assert fake.placed == [] and "capital_above_approval" in out["breaches"]
 
 
 def test_no_strategy_means_no_orders_not_a_liquidation(tmp_path):
     fake = FakeIB(positions=[_pos(101, 9)])
-    out = ib_mod.run_cycle(ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000}), None, LIM, 0.5, ib=fake,
+    out = ib_mod.run_cycle(ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), None, LIM, 0.5, ib=fake,
                            today=TODAY, state_path=tmp_path / "s.json", order_log=tmp_path / "o.jsonl",
                            instruments=INSTR, log=lambda m: None)
     assert fake.placed == [] and out["no_orders"]
@@ -155,30 +161,32 @@ def test_no_strategy_means_no_orders_not_a_liquidation(tmp_path):
 
 def test_unmanaged_positions_block_live_orders(tmp_path):
     fake = FakeIB(positions=[_pos(999, 5, "AAPL")])
-    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000}), fake)
+    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), fake)
     assert fake.placed == [] and out["unmanaged"] == ["AAPL 5"]
 
 
 def test_closing_sells_the_whole_position(tmp_path):
     fake = FakeIB(positions=[_pos(101, 9)])
-    _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000}), fake, targets={"SPY": 0.0, "IEF": 0.2})
+    _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), fake, targets={"SPY": 0.0, "IEF": 0.2})
     sells = [o for c, o in fake.placed if o.action == "SELL"]
     assert len(sells) == 1 and sells[0].totalQuantity == 9
 
 
 def test_reconciliation_flags_a_missing_fill(tmp_path):
-    mode = ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000})
+    mode = ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400})
     _run(tmp_path, mode, FakeIB())  # sends 9 EUNL + 12 SXRM
     out = _run(tmp_path, mode, FakeIB(positions=[_pos(101, 9)]))  # SXRM never filled
     assert out["reconciliation"] == {"IEF": -12.0}
 
 
 def test_drawdown_breach_flattens_even_when_halted(tmp_path):
-    (tmp_path / "ibkr.json").write_text(json.dumps({"equity_history": [{"date": "2027-02-02", "equity": 3000}],
-                                                    "peak": 3600, "halted": None, "positions": {"SPY": 9.0},
-                                                    "last_sent": {}}))
+    (tmp_path / "ibkr.json").write_text(json.dumps({
+        "equity_history": [], "halted": "max_drawdown earlier", "positions": {"SPY": 9.0}, "last_sent": {},
+        "started": True, "index_peak": 1.2,
+        "snapshot": {"date": "2027-02-02", "equity": 2900, "positions": {"SPY": 9.0}, "prices": {"SPY": 100.0},
+                     "index": 1.0}}))
     fake = FakeIB(equity=2900.0, positions=[_pos(101, 9)])
-    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000}), fake)
+    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), fake)
     assert "max_drawdown" in out["breaches"]
     assert [(o.action, o.totalQuantity) for c, o in fake.placed] == [("SELL", 9)]
 
@@ -187,7 +195,7 @@ def test_kill_cancels_everything_only_in_live():
     fake = FakeIB()
     ib_mod.kill(ib_mod.Mode("shadow", [], ENV), ib=fake, log=lambda m: None)
     assert fake.global_cancel == 0
-    ib_mod.kill(ib_mod.Mode("live", [], ENV, {"max_capital_eur": 1}), ib=fake, log=lambda m: None)
+    ib_mod.kill(ib_mod.Mode("live", [], ENV, {"max_capital_eur": 1, "start_at_eur": 400}), ib=fake, log=lambda m: None)
     assert fake.global_cancel == 1
 
 
@@ -196,3 +204,79 @@ def test_stale_ibkr_price_blocks_that_symbol(tmp_path):
     fake.reqHistoricalData = lambda c, **kw: [SimpleNamespace(date=dt.date(2027, 1, 25), close=100.0)]
     out = _run(tmp_path, ib_mod.Mode("shadow", [], ENV), fake)
     assert out["orders"] == [] and all("bars old" in r["reason"] for r in out["rejects"])
+
+
+USD_IEF = {**INSTR, "IEF": {"isin": "IE00B3VWN518", "listings": [["IBIS", "USD"]]}}
+
+
+def test_dollar_listing_is_sized_in_euros(tmp_path):
+    fake = FakeIB()
+    out = ib_mod.run_cycle(ib_mod.Mode("shadow", [], ENV), {"IEF": 0.2}, LIM, 0.5, ib=fake, today=TODAY,
+                           state_path=tmp_path / "s.json", order_log=tmp_path / "o.jsonl",
+                           instruments=USD_IEF, log=lambda m: None)
+    assert out["orders"][0]["qty"] == 15  # 600 EUR at 50 USD = 40 EUR
+    assert out["orders"][0]["ref_price"] == 50.0  # the limit stays in the listing's currency
+
+
+def test_live_never_buys_in_a_foreign_currency(tmp_path):
+    fake = FakeIB()
+    out = ib_mod.run_cycle(ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), {"IEF": 0.2}, LIM, 0.5,
+                           ib=fake, today=TODAY, state_path=tmp_path / "s.json", order_log=tmp_path / "o.jsonl",
+                           instruments=USD_IEF, log=lambda m: None)
+    assert fake.placed == [] and "does not exchange currency" in out["rejects"][0]["reason"]
+
+
+def test_session_outside_live_refuses_every_order_call():
+    ib = ib_mod.NoOrders(FakeIB())
+    for name in ("placeOrder", "cancelOrder", "reqGlobalCancel"):
+        with pytest.raises(ib_mod.IBKRError):
+            getattr(ib, name)
+    assert ib.managedAccounts() == ["DU123"]
+
+
+def test_live_waits_for_the_starting_capital(tmp_path):
+    mode = ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400})
+    fake = FakeIB(equity=399.0)
+    out = _run(tmp_path, mode, fake)
+    assert fake.placed == [] and "waiting for 400" in out["no_orders"][0] and not out["started"]
+    fake = FakeIB(equity=401.0, prices={101: 10.0, 202: 5.0})
+    assert _run(tmp_path, mode, fake)["started"] and fake.placed
+
+
+def test_deposits_and_withdrawals_are_not_returns():
+    st = {}
+    d = [dt.date(2027, 2, i) for i in (1, 2, 3, 4)]
+    ib_mod.performance(st, d[0], 150.0, {}, {})
+    assert ib_mod.performance(st, d[1], 400.0, {"SPY": 2.0}, {"SPY": 100.0}) == (0.0, 0.0, 250.0)
+    ret, dd, flow = ib_mod.performance(st, d[2], 360.0, {"SPY": 2.0}, {"SPY": 80.0})  # a real 10% loss
+    assert (ret, dd, flow) == (pytest.approx(-0.1), pytest.approx(-0.1), 0.0)
+    again = ib_mod.performance(st, d[2], 360.0, {"SPY": 2.0}, {"SPY": 80.0})  # second run the same day
+    assert again == (ret, dd, flow)
+    ret, dd, flow = ib_mod.performance(st, d[3], 260.0, {"SPY": 2.0}, {"SPY": 80.0})  # takes out 100
+    assert (ret, dd, flow) == (0.0, pytest.approx(-0.1), -100.0)
+
+
+def test_daily_loss_halt_uses_the_real_loss(tmp_path):
+    mode = ib_mod.Mode("live", [], ENV, {"max_capital_eur": 9000, "start_at_eur": 400})
+    (tmp_path / "ibkr.json").write_text(json.dumps({
+        "equity_history": [], "halted": None, "positions": {"SPY": 9.0}, "last_sent": {}, "started": True,
+        "snapshot": {"date": "2027-02-02", "equity": 3000, "positions": {"SPY": 9.0}, "prices": {"SPY": 110.0},
+                     "index": 1.0}}))
+    fake = FakeIB(equity=3910.0, positions=[_pos(101, 9)])  # lost 90, deposited 1000
+    out = _run(tmp_path, mode, fake)
+    assert out["flow"] == 1000.0 and "daily_loss_halt" in out["breaches"] and fake.placed == []
+
+
+def test_order_refused_by_ibkr_is_not_counted_as_sent(tmp_path):
+    fake = FakeIB()
+    fake.status = "Inactive"
+    out = _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), fake)
+    assert len(out["rejects"]) == 2 and all(not r["sent"] for r in out["orders"])
+    assert json.loads((tmp_path / "ibkr.json").read_text())["last_sent"] == {}
+
+
+def test_size_limit_never_blocks_a_sale(tmp_path):
+    fake = FakeIB(equity=1000.0, positions=[_pos(101, 9)])  # 90% of the account in one fund
+    _run(tmp_path, ib_mod.Mode("live", [], ENV, {"max_capital_eur": 3000, "start_at_eur": 400}), fake,
+         targets={"SPY": 0.0})
+    assert [(o.action, o.totalQuantity) for c, o in fake.placed] == [("SELL", 9)]
