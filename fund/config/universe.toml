@@ -1,0 +1,34 @@
+# Universe of the fund. Editing this file changes what research tests; it does not
+# approve anything. Survivorship note: these are large ETFs and the two biggest coins,
+# all alive today. A universe chosen today overstates history slightly; see README.
+start = "2006-01-01"
+
+[etf]
+periods_per_year = 252
+fee_bps = 1.0     # broker commission, per side, approx.
+slip_bps = 3.0    # spread + impact for small orders in very liquid ETFs
+symbols = ["SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "IEF", "GLD", "DBC", "VNQ"]
+
+[crypto]
+periods_per_year = 365
+fee_bps = 10.0
+slip_bps = 5.0
+symbols = ["BTC-USD", "ETH-USD"]
+
+[paper]
+starting_equity = 10000.0   # simulated USD
+
+[carry]
+# synthetic delta-neutral cash-and-carry (long spot, short perp); see research/data.py
+periods_per_year = 365
+fee_bps = 10.0    # 4 legs (spot + perp, in and out) at taker fees, per unit of capital
+slip_bps = 4.0
+symbols = ["CARRY-BTC", "CARRY-ETH"]
+
+[pilot]
+# Real-money pilot universe. Backtest proxies (US ETFs, long history); live orders would use the
+# UCITS equivalents: SPY->IWDA/EUNL, IEF->CBU0/IBTM, GLD->IGLN/SGLN, DBC->ICOM (to verify at IBKR).
+periods_per_year = 252
+fee_bps = 5.0     # IBKR Europe tiered 0.05% (minimum per order modelled in the sizing note, not here)
+slip_bps = 3.0
+symbols = ["SPY", "IEF", "GLD", "DBC"]

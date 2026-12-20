@@ -1,0 +1,7 @@
+pandas
+numpy
+scipy
+yfinance
+ccxt
+ib_async
+pytest
