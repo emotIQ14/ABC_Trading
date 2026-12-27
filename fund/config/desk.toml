@@ -1,0 +1,8 @@
+# Trading desk settings (paper calls only; nothing here reaches the engine or IBKR).
+risk_per_call = 0.01     # a stop may cost at most 1% of equity; this sets the size
+max_open_calls = 3
+max_horizon_days = 60
+cost_bps = 20            # round trip, fees + slippage
+min_stop_in_daily_vols = 1.0   # a tighter stop is hit by ordinary daily noise
+min_calls_to_judge = 30  # below this the scoreboard says "too early"
+anomaly_z = 3.0          # daily move or volume this many deviations from normal is flagged

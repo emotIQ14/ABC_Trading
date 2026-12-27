@@ -18,10 +18,13 @@ def build() -> dict:
     mon = _read(ROOT / "state" / "monitor.json", {})
     acct = _read(ROOT / "state" / "paper_account.json", {})
     refresh = _read(ROOT / "data" / "last_refresh.json", {})
+    desk = _read(ROOT / "journal" / "desk" / "marcador.json", {})
+    today = str(dt.datetime.now(dt.timezone.utc).date())
+    facts = _read(ROOT / "journal" / "desk" / today / "datos.json", {})
     hist = acct.get("equity_history", [])
     start = hist[0]["equity"] if hist else None
     brief = {
-        "date": str(dt.datetime.now(dt.timezone.utc).date()),
+        "date": today,
         "ideas_tested": research.get("ideas_tested", 0),
         "n_trials_to_date": research.get("n_trials_to_date", 0),
         "approved": len(research.get("approved", [])),
@@ -38,6 +41,11 @@ def build() -> dict:
             "orders_queued": len(hb.get("orders", [])),
         },
         "ibkr": hb.get("ibkr"),
+        "desk": {  # paper calls of the trading desk (/mesa); never orders
+            "open": [c for c in desk.get("abiertas", []) if c["decision"] == "EJECUTAR"],
+            "verdict": desk.get("veredicto"),
+            "unusual_moves": {s: f["rarezas_5d"] for s, f in facts.get("activos", {}).items() if f["rarezas_5d"]},
+        },
         "kill_switch": (ROOT / "KILL").exists(),
         "halted": acct.get("halted"),
         "monitor_problems": {k: v for k, v in mon.get("checks", {}).items() if v},

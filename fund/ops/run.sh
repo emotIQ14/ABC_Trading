@@ -8,7 +8,7 @@ mkdir -p journal
 case "${1:-}" in
   engine)   $PY engine/run_engine.py ;;
   monitor)  $PY ops/monitor.py ;;
-  brief)    $PY ops/brief.py ;;
+  brief)    $PY -m desk.snapshot; $PY -m desk.ledger score; $PY ops/brief.py ;;
   research) $PY -m research.run_research ;;
   *) echo "usage: $0 engine|monitor|brief|research"; exit 64 ;;
 esac >> "journal/launchd-${1}.log" 2>&1

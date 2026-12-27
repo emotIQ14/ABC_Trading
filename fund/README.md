@@ -89,6 +89,45 @@ El 13-12-2026 cambió el identificador de las pruebas (ahora es estable por idea
 familia). Las 28 pruebas con el identificador antiguo se movieron a `journal/trials_legacy/` sin borrarse;
 eran las mismas ideas, así que contarlas dos veces habría inflado N.
 
+## La mesa de trading (`/mesa`)
+
+Agentes que opinan sobre un activo y un código que apunta lo que dijeron y lo puntúa después. Idea tomada de
+[crypto-claude-desk](https://github.com/hugoguerrap/crypto-claude-desk) (MIT), sin copiar su código y con tres cambios: solo usa el universo y los
+datos validados del fondo, el código puede vetar al agente que decide, y también se puntúan las operaciones rechazadas.
+
+Abre Claude Code en `~/ABC/fund` y escribe `/mesa BTC-USD` (mesa completa) o `/mesa` (repaso diario).
+
+| Paso | Quién | Qué deja en `journal/desk/` |
+|---|---|---|
+| Datos | `desk/snapshot.py` (sin IA) | tendencia, volatilidad, movimientos raros, tres repartos de la cartera piloto |
+| Lectura | `market-monitor`, `technical-analyst`, `news-analyst` | un informe cada uno |
+| Riesgo | `risk-officer` | qué puede salir mal |
+| Decisión | `portfolio-manager` | EJECUTAR, ESPERAR o RECHAZAR, con una probabilidad |
+| Control | `desk/ledger.py` (sin IA) | veto o tamaño en papel, y registro |
+| Cierre | `desk/ledger.py score` y `learning-agent` | marcador y lecciones |
+
+El brief de las 07:00 calcula los datos, puntúa lo cerrado y añade el bloque `desk`. Ajustes en `config/desk.toml`.
+**No envía órdenes**, ni en papel ni a IBKR: el motor no lee nada de la mesa. Con menos de 30 operaciones cerradas el
+marcador dice «Demasiado pronto».
+
+### Las 4 reglas del post que inspiró la mesa: no ganan
+
+El post enseña 11 operaciones ganadoras seguidas en 45 horas a 20x. `python -m research.intraday_rules --end 2026-12`
+aplica sus reglas a las velas de 1 minuto de Binance de ADA, ENA y WLD (mayo de 2024 a 26-12-2026):
+
+| | Resultado |
+|---|---|
+| Operaciones | 5.560 |
+| Aciertos | 37,5 % (lanzando una moneda con ese stop y objetivo: 37,5 %) |
+| Aciertos necesarios para cubrir comisiones | 40 % (49,6 % si se reinvierte todo a 20x) |
+| Resultado medio por operación | −0,10 % de la posición, t = −3,9 |
+| Haciendo lo contrario | −0,11 % |
+| Operaciones hasta perder el 90 % a 20x | 13 |
+| Puntos de partida con 11 aciertos seguidos | 1 de 109.699 |
+
+Los 9 pares de ventana y volumen probados pierden. La operación de ADA del 22-12 que cita el post sí coincide con los datos.
+Supuestos: comisión de 0,05 % por lado, sin slippage ni funding, una posición a la vez.
+
 ## Limitaciones conocidas
 
 - Carry de funding: rendimiento sintético (funding / 1,5) sin riesgo de base spot-perpetuo ni de contraparte.
