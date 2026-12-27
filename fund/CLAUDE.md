@@ -15,6 +15,8 @@ Find strategies that pass every gate in `.claude/skills/backtest-gates`. Paper t
 - Log every hypothesis, passed or failed, in `journal/trials/`. Never delete a trial: N feeds the deflated Sharpe.
 - All timestamps are UTC. Raw files in `data/raw/` are never edited by hand.
 - The language model never sits in the order path. It writes, tests and reviews the deterministic code that does.
+- The trading desk (`/mesa`, `desk/`) gives paper opinions only. Record every decision with `python -m desk.ledger add`;
+  a veto from that code is final. Desk opinions are never evidence for `registry/approved.json`.
 
 ## Vocabulary
 "approved" = passed all seven gates (Table IV). "incubation" = best rejected candidate run in paper

@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Runs the fund day to day: reads the morning brief, delegates to the other seats, writes the summary for Ander.
+description: "Runs the fund day to day: reads the morning brief, delegates to the other seats, writes the summary for Ander."
 model: fable
 effort: high
 tools: Read, Grep, Glob, Bash, Agent
